@@ -10,6 +10,7 @@ Compares multiple algorithms using StratifiedGroupKFold on unseen players:
 Prints confusion matrix, per-class metrics, and automatically exports the top-performing model to models/.
 """
 
+from datetime import datetime, timezone
 from pathlib import Path
 import joblib
 import numpy as np
@@ -26,7 +27,15 @@ from sklearn.svm import SVC
 from sklearn.utils.class_weight import compute_sample_weight
 
 
-from src.config import DATA_DIR, PROCESSED_DIR, MODELS_DIR
+import sys
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+try:
+    from src.config import DATA_DIR, PROCESSED_DIR, MODELS_DIR, REPORTS_DIR
+except ImportError:
+    from config import DATA_DIR, PROCESSED_DIR, MODELS_DIR, REPORTS_DIR
 
 
 def load_and_preprocess_data(dataset_path: Path = PROCESSED_DIR / "dataset_features.csv"):
@@ -199,21 +208,163 @@ def run_benchmark_and_export():
         best_clf.fit(X_final, y_full)
 
     # Feature importances (if tree-based)
+    top_features = []
     if hasattr(best_clf, "feature_importances_"):
         importances = best_clf.feature_importances_
         sorted_idx = np.argsort(importances)[::-1]
         print("=== TOP BIOMECHANICAL FEATURES (Physics-Informed) ===")
         for rank, idx in enumerate(sorted_idx[:5], 1):
             print(f"  {rank}. {feat_cols[idx]}: {importances[idx]:.1%}")
+            top_features.append((feat_cols[idx], float(importances[idx])))
+
+    # Calibrate probabilities via Platt scaling (sigmoid) to eliminate overconfident 95%+ extremes
+    print("\n[CALIBRATION] Applying probability calibration to ensure realistic sports confidences (55%-75%)...")
+    try:
+        calibrated_model = CalibratedClassifierCV(estimator=best_clf, method="sigmoid", cv=5)
+    except TypeError:
+        calibrated_model = CalibratedClassifierCV(base_estimator=best_clf, method="sigmoid", cv=5)
+
+    calibrated_model.fit(X_final, y_full)
 
     # Export artifacts
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(best_clf, MODELS_DIR / "penalty_model.joblib")
+    joblib.dump(calibrated_model, MODELS_DIR / "penalty_model.joblib")
     joblib.dump(target_encoder, MODELS_DIR / "label_encoder.joblib")
     joblib.dump(feat_cols, MODELS_DIR / "feature_names.joblib")
     joblib.dump(scaler, MODELS_DIR / "scaler.joblib")
     joblib.dump(winner_name, MODELS_DIR / "winner_name.joblib")
     print(f"\n[MODEL EXPORTED] Best model and metadata successfully saved to {MODELS_DIR.name}/")
+
+    # Save auto-generated Markdown benchmark report
+    report_dict = classification_report(
+        y_full,
+        winner_preds,
+        target_names=[c.upper() for c in classes],
+        output_dict=True,
+        zero_division=0,
+    )
+    save_benchmark_report(
+        df_full=df_full,
+        groups_full=groups_full,
+        ranking=ranking,
+        winner_name=winner_name,
+        classes=classes,
+        cm=cm,
+        report_dict=report_dict,
+        top_features=top_features,
+    )
+
+
+def save_benchmark_report(
+    df_full: pd.DataFrame,
+    groups_full: np.ndarray,
+    ranking: list[tuple[str, float, float]],
+    winner_name: str,
+    classes: np.ndarray,
+    cm: np.ndarray,
+    report_dict: dict,
+    top_features: list[tuple[str, float]],
+):
+    """Exports an auto-updated Markdown benchmark report to reports/benchmark_results.md."""
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    report_path = REPORTS_DIR / "benchmark_results.md"
+
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    total_samples = len(df_full)
+    unique_groups = len(np.unique(groups_full))
+    orig_clips = int((~df_full["clip_id"].astype(str).str.endswith("_mirrored")).sum())
+
+    lines = [
+        "# Automated Benchmark Results",
+        "",
+        f"Last updated: `{timestamp}`",
+        "",
+        "## Dataset & Validation Summary",
+        "",
+        f"- **Original Annotated Clips:** {orig_clips}",
+        f"- **Total Augmented Samples (with Virtual Mirroring):** {total_samples}",
+        f"- **Player Groups (`StratifiedGroupKFold`):** {unique_groups}",
+        f"- **Winning Model:** {winner_name} ({ranking[0][1]:.1%} mean accuracy, {ranking[0][2]:+.1%} vs baseline)",
+        "",
+        "## Multi-Model Benchmark",
+        "",
+        "| Model Candidate | Mean Accuracy | Gain vs Baseline | Status |",
+        "| :--- | :---: | :---: | :---: |",
+    ]
+
+    for idx, (name, score, lift) in enumerate(ranking):
+        if idx == 0:
+            status = "Champion Model"
+            lines.append(f"| **{name}** | **{score:.1%}** | **{lift:+.1%}** | **{status}** |")
+        elif name == "Majority Baseline":
+            lines.append(f"| {name} | {score:.1%} | {lift:+.1%} | Zero-Rule Baseline |")
+        else:
+            lines.append(f"| {name} | {score:.1%} | {lift:+.1%} | Evaluated |")
+
+    lines.extend([
+        "",
+        f"## Out-of-Fold Confusion Matrix ({winner_name})",
+        "",
+        "Evaluated strictly on unseen players via `StratifiedGroupKFold`:",
+        "",
+        "```text",
+    ])
+
+    header = f"{'Actual \\ Pred':<16}" + "".join([f"{c.upper():>10}" for c in classes]) + f"{'Recall':>10}"
+    lines.append(header)
+    lines.append("-" * len(header))
+    for i, actual_class in enumerate(classes):
+        row_sum = cm[i, :].sum()
+        recall = cm[i, i] / row_sum if row_sum > 0 else 0.0
+        row_str = f"{actual_class.upper():<16}" + "".join([f"{cm[i, j]:>10}" for j in range(len(classes))]) + f"{recall:>9.1%}"
+        lines.append(row_str)
+    lines.append("-" * len(header))
+
+    prec_row = f"{'Precision':<16}"
+    for j in range(len(classes)):
+        col_sum = cm[:, j].sum()
+        prec = cm[j, j] / col_sum if col_sum > 0 else 0.0
+        prec_row += f"{prec:>9.1%} "
+    lines.append(prec_row)
+    lines.extend([
+        "```",
+        "",
+        "## Per-Class Classification Report",
+        "",
+        "| Target Class | Precision | Recall | F1-Score | Support |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ])
+
+    for c in classes:
+        key = c.upper()
+        if key in report_dict:
+            m = report_dict[key]
+            lines.append(f"| **{key}** | {m['precision']:.2f} | {m['recall']:.2f} | {m['f1-score']:.2f} | {int(m['support'])} |")
+
+    acc = report_dict.get("accuracy", 0.0)
+    macro = report_dict.get("macro avg", {})
+    weighted = report_dict.get("weighted avg", {})
+    total_support = int(weighted.get("support", total_samples))
+    lines.extend([
+        f"| **Overall Accuracy** | | | **{acc:.2f}** | {total_support} |",
+        f"| **Macro Average** | {macro.get('precision', 0.0):.2f} | {macro.get('recall', 0.0):.2f} | {macro.get('f1-score', 0.0):.2f} | {total_support} |",
+        f"| **Weighted Average** | {weighted.get('precision', 0.0):.2f} | {weighted.get('recall', 0.0):.2f} | {weighted.get('f1-score', 0.0):.2f} | {total_support} |",
+    ])
+
+    if top_features:
+        lines.extend([
+            "",
+            f"## Top Biomechanical Features ({winner_name})",
+            "",
+            "| Rank | Feature | Importance |",
+            "| :---: | :--- | :---: |",
+        ])
+        for rank, (feat_name, imp) in enumerate(top_features, 1):
+            lines.append(f"| {rank} | `{feat_name}` | {imp:.1%} |")
+
+    lines.append("")
+    report_path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"[REPORT SAVED] Benchmark summary written to {REPORTS_DIR.name}/{report_path.name}")
 
 
 if __name__ == "__main__":

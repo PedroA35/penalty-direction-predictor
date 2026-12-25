@@ -11,6 +11,7 @@ DATA_DIR = BASE_DIR / "data"
 CLIPS_DIR = DATA_DIR / "clips"
 PROCESSED_DIR = DATA_DIR / "processed"
 MODELS_DIR = BASE_DIR / "models"
+REPORTS_DIR = BASE_DIR / "reports"
 LABELS_PATH = DATA_DIR / "labels.csv"
 
 # Pose Estimation Keypoint Schema (COCO-17 standard)
@@ -35,5 +36,5 @@ SMOOTHING_WINDOW_LENGTH = 5
 
 def ensure_directories():
     """Ensures all necessary project directories exist."""
-    for directory in [DATA_DIR, CLIPS_DIR, PROCESSED_DIR, MODELS_DIR]:
+    for directory in [DATA_DIR, CLIPS_DIR, PROCESSED_DIR, MODELS_DIR, REPORTS_DIR]:
         directory.mkdir(parents=True, exist_ok=True)

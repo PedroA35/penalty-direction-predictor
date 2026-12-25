@@ -55,10 +55,15 @@ The feature extractor translates raw $(x, y)$ coordinate streams into domain-rel
 
 ```text
 penalty-direction-predictor/
+├── .dockerignore
 ├── .gitignore
+├── Apptainer.def        # HPC / Bioinformatic Singularity container definition
+├── Dockerfile           # Standard container definition for local & cloud deployment
 ├── LICENSE
+├── Makefile             # CLI task automation
 ├── README.md
 ├── requirements.txt
+├── run.py               # Cross-platform CLI task runner
 ├── assets/
 │   └── demo.png             # Dashboard preview screenshot
 ├── data/
@@ -82,6 +87,8 @@ penalty-direction-predictor/
 │   ├── label_encoder.joblib # Direction class label encoder
 │   ├── feature_names.joblib # Feature schema
 │   └── winner_name.joblib   # Top model identifier badge
+├── reports/
+│   └── benchmark_results.md # Auto-generated evaluation report from latest training run
 └── app/
     └── app.py               # Interactive Streamlit dashboard
 ```
@@ -121,7 +128,36 @@ The project provides modular CLI targets via `Makefile` (or cross-platform `pyth
 | **Clean Cache** | `make clean` | `python run.py clean` | Remove temporary `__pycache__` and `.pytest_cache` |
 | **Complete Pipeline** | `make all` | `python run.py all` | Run features -> train -> test sequentially |
 
-### Launch Interactive Dashboard
+### Run with Docker (Zero Manual Setup)
+
+Run the entire application and dashboard inside a self-contained container without manually installing Python, FFmpeg, or virtual environments:
+
+```bash
+# Build the container image
+docker build -t penalty-predictor .
+
+# Launch the container (maps Streamlit to localhost:8501)
+docker run -p 8501:8501 penalty-predictor
+```
+
+Then open `http://localhost:8501` in your browser.
+
+### Run with Apptainer / Singularity (HPC & Academic Clusters)
+
+In scientific supercomputing or university clusters without root access, build and run the SIF container:
+
+```bash
+# Build the Apptainer SIF image
+apptainer build penalty.sif Apptainer.def
+
+# Run the interactive Streamlit dashboard
+apptainer run --net --network-args "portmap=8501:8501/tcp" penalty.sif
+
+# Or run batch training in a cluster job
+apptainer run --app train penalty.sif
+```
+
+### Launch Interactive Dashboard (Local Python)
 
 ```bash
 make app  # Or: streamlit run app/app.py
@@ -179,28 +215,30 @@ Runs player-grouped cross-validation (`StratifiedGroupKFold`), benchmarks agains
 
 ## 7. Experimental Benchmark and Evaluation Results
 
+> **Latest Auto-Generated Results:** Every execution of `python run.py train` (or `make train`) automatically updates [reports/benchmark_results.md](reports/benchmark_results.md) with the newest dataset size, model ranking, confusion matrix, and top biomechanical features.
+
 ### Validation Protocol
 
 To assess real-world generalizability and prevent identity memorization, the model is evaluated using a strict **Stratified Group K-Fold cross-validation** scheme (`StratifiedGroupKFold`, $k=5$):
 
 * **Zero Player Leakage:** Splits are strictly partitioned by athlete identity. No player present in a test fold appears in the corresponding training set.
-* **Dataset Size:** 65 annotated penalty kicks from elite European competitions (encompassing 58 unique professional players).
-* **Data Augmentation (Virtual Mirroring):** Virtual horizontal flipping is applied to mirror left- and right-footed mechanics, producing an augmented dataset of 130 samples across 116 unique player groups (each player and their mirrored counterpart are strictly grouped to prevent leakage).
+* **Dataset Size:** 70 annotated penalty kicks from elite European competitions (encompassing 62 unique professional players).
+* **Data Augmentation (Virtual Mirroring):** Virtual horizontal flipping is applied to mirror left- and right-footed mechanics, producing an augmented dataset of 140 samples across 124 unique player groups (each player and their mirrored counterpart are strictly grouped to prevent leakage).
 * **Cost-Sensitive Thresholding:** Incorporates Bayes-adjusted cost-sensitive decision boundaries to calibrate probability predictions against class imbalance without injecting false-positive noise into lateral classes.
 
 ### Multi-Model Benchmark
 
 Five distinct classifier architectures were benchmarked under identical cross-validation folds:
 
-| Model Candidate                          |  Mean Accuracy  | Gain vs Baseline |          Status          |
-| :--------------------------------------- | :-------------: | :--------------: | :----------------------: |
-| **Gradient Boosting (Stochastic)** | **71.5%** | **+29.2%** | **Champion Model** |
-| Support Vector Machine (RBF)             |      63.1%      |      +20.8%      |     Strong Runner-up     |
-| Random Forest (Balanced)                 |      60.0%      |      +17.7%      |        Evaluated        |
-| Logistic Regression (L2)                 |      48.5%      |      +6.2%      |     Linear Baseline     |
-| Majority-Class Baseline                  |      42.3%      |      +0.0%      |    Zero-Rule Baseline    |
+| Model Candidate | Mean Accuracy | Gain vs Baseline | Status |
+| :--- | :---: | :---: | :---: |
+| **Gradient Boosting (Stochastic)** | **65.7%** | **+24.3%** | **Champion Model** |
+| Support Vector Machine (RBF) | 64.3% | +22.9% | Strong Runner-up |
+| Random Forest (Balanced) | 59.3% | +17.9% | Evaluated |
+| Logistic Regression (L2) | 50.0% | +8.6% | Linear Baseline |
+| Majority-Class Baseline | 41.4% | +0.0% | Zero-Rule Baseline |
 
-With the introduction of Savitzky-Golay trajectory smoothing and lateral trunk tilt kinematics, **Gradient Boosting emerged as the top-performing model with 71.5% mean accuracy** (+29.2 percentage points over baseline). Removing high-frequency pixel jitter stabilized angular velocity derivatives, allowing tree-based boosting to identify decisive non-linear thresholds in dynamic pelvic rotation and trunk lean without overfitting.
+With the introduction of Savitzky-Golay trajectory smoothing and lateral trunk tilt kinematics, **Gradient Boosting emerged as the top-performing model with 65.7% mean accuracy** (+24.3 percentage points over baseline). Removing high-frequency pixel jitter stabilized angular velocity derivatives, allowing tree-based boosting to identify decisive non-linear thresholds in dynamic pelvic rotation and trunk lean without overfitting.
 
 ### Out-of-Fold Confusion Matrix
 
@@ -209,44 +247,44 @@ The following confusion matrix compiles all predictions made strictly on unseen 
 ```text
 Actual \ Pred      CENTER      LEFT     RIGHT      Recall
 ---------------------------------------------------------
-CENTER                 14         4         4       63.6%
-LEFT                    0        40        14       74.1%
-RIGHT                   1        14        39       72.2%
+CENTER                 16         3         3       72.7%
+LEFT                    1        40        18       67.8%
+RIGHT                   2        21        36       61.0%
 ---------------------------------------------------------
-Precision           93.3%     69.0%     68.4%
+Precision           84.2%     62.5%     63.2%
 ```
 
 #### Detailed Per-Class Metrics
 
-| Target Class               |   Precision   |     Recall     |    F1-Score    | Support |
-| :------------------------- | :------------: | :------------: | :------------: | :-----: |
-| **CENTER**           | **0.93** |      0.64      | **0.78** |   22   |
-| **LEFT**             |      0.69      | **0.74** |      0.71      |   54   |
-| **RIGHT**            |      0.68      |      0.72      |      0.70      |   54   |
-| **Overall Accuracy** |                |                | **0.71** |   130   |
-| **Macro Average**    | **0.77** |      0.70      | **0.73** |   130   |
-| **Weighted Average** |      0.73      |      0.71      |      0.72      |   130   |
+| Target Class | Precision | Recall | F1-Score | Support |
+| :--- | :---: | :---: | :---: | :---: |
+| **CENTER** | **0.84** | **0.73** | **0.78** | 22 |
+| **LEFT** | 0.62 | 0.68 | 0.65 | 59 |
+| **RIGHT** | 0.63 | 0.61 | 0.62 | 59 |
+| **Overall Accuracy** | | | **0.66** | 140 |
+| **Macro Average** | **0.70** | **0.67** | **0.68** | 140 |
+| **Weighted Average** | 0.66 | 0.66 | 0.66 | 140 |
 
 ### Biomechanical Findings and Discussion
 
 1. **Breakthrough in Central Penalty Prediction:**
-   The combination of trajectory smoothing and lateral trunk tilt features unlocked a major predictive breakthrough for central penalties. Rather than being split 50/50, the model correctly identified **14 out of 22 central penalties (63.6% recall)** with an outstanding **93.3% precision** (only 1 false positive across all unseen player folds). A stabilized vertical trunk posture with reduced lateral lean serves as a definitive physical signature for central strikes.
+   The combination of trajectory smoothing and lateral trunk tilt features unlocked a major predictive breakthrough for central penalties. Rather than being split 50/50, the model correctly identified **16 out of 22 central penalties (72.7% recall)** with **84.2% precision** across unseen player folds. A stabilized vertical trunk posture with reduced lateral lean serves as a definitive physical signature for central strikes.
 2. **Balanced Lateral Discrimination:**
-   Predictions for Left and Right shots remain tightly balanced and robust, achieving **74.1% recall** on Left shots and **72.2% recall** on Right shots on athletes unseen during training.
+   Predictions for Left and Right shots remain consistent on athletes unseen during training, achieving **67.8% recall** on Left shots and **61.0% recall** on Right shots.
 3. **Top Physics-Informed Predictors:**
 
-   * **Hip Angular Velocity (`hip_angular_velocity` - 10.1%):** Rate of pelvic rotation in the final approach window is the single strongest physical differentiator.
-   * **Approach Lateral Drift (`approach_lateral_drift` - 5.1%):** Lateral displacement of the kicker's center of mass relative to trunk length.
-   * **Mean Terminal Lateral Tilt (`abs_lateral_trunk_tilt_mean_end` - 4.7%):** Magnitude of trunk lean away from the vertical axis prior to impact.
-   * **Tilt-Pelvis Interaction (`tilt_pelvis_interaction` - 4.6%):** Kinetic coupling between coronal trunk inclination and transversal pelvic rotation.
-   * **Terminal Knee Distance (`knee_distance_last` - 4.1%):** Inter-knee base spread at plant foot touchdown.
+   * **Tilt-Pelvis Interaction (`tilt_pelvis_interaction` - 7.1%):** Kinetic coupling between coronal trunk inclination and transversal pelvic rotation is the strongest physical differentiator.
+   * **Hip Angular Velocity (`hip_angular_velocity` - 6.3%):** Rate of pelvic rotation in the final approach window.
+   * **Terminal Knee Distance (`knee_distance_last` - 5.7%):** Inter-knee base spread at plant foot touchdown.
+   * **Terminal Right Knee Flexion Variability (`r_knee_flex_std_end` - 4.7%):** Dynamic knee flexion stability during the final approach frames.
+   * **Mean Terminal Lateral Tilt (`abs_lateral_trunk_tilt_mean_end` - 4.6%):** Magnitude of trunk lean away from the vertical axis prior to impact.
 
 ---
 
 ## 8. Limitations and Future Directions
 
 * **Broadcast Camera Angles:** Television broadcast feeds vary between high tactical angles, ground-level views, and oblique perspectives. Future iterations will incorporate homography estimation to project body keypoints onto a normalized pitch coordinate plane.
-* **Dataset Scaling:** While 65 annotated clips (130 augmented samples) establish statistically significant separation over the baseline, collecting 200+ penalty instances will further improve minority-class calibration (specifically center shots).
+* **Dataset Scaling:** While 70 annotated clips (140 augmented samples) establish statistically significant separation over the baseline, collecting 200+ penalty instances will further improve generalization across varied kicking styles and camera angles.
 * **Multi-Modal Goalkeeper Interaction:** Future work can analyze simultaneous goalkeeper posturing to model kicker-goalkeeper game theory dynamics.
 
 ---
