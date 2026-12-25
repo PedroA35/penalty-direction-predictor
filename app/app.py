@@ -31,7 +31,7 @@ from src.config import DATA_DIR, CLIPS_DIR, PROCESSED_DIR, MODELS_DIR, LABELS_PA
 
 @st.cache_resource
 def load_model_artifacts():
-    """Loads the winning benchmarked model, scaler and metadata."""
+    """Loads the winning benchmarked model, scaler and metadata with automatic compatibility recovery."""
     model_path = MODELS_DIR / "penalty_model.joblib"
     encoder_path = MODELS_DIR / "label_encoder.joblib"
     features_path = MODELS_DIR / "feature_names.joblib"
@@ -39,12 +39,23 @@ def load_model_artifacts():
     winner_path = MODELS_DIR / "winner_name.joblib"
 
     if model_path.exists() and encoder_path.exists():
-        model = joblib.load(model_path)
-        encoder = joblib.load(encoder_path)
-        features = joblib.load(features_path) if features_path.exists() else []
-        scaler = joblib.load(scaler_path) if scaler_path.exists() else None
-        winner_name = joblib.load(winner_path) if winner_path.exists() else "Model"
-        return model, encoder, features, scaler, winner_name
+        try:
+            model = joblib.load(model_path)
+            encoder = joblib.load(encoder_path)
+            features = joblib.load(features_path) if features_path.exists() else []
+            scaler = joblib.load(scaler_path) if scaler_path.exists() else None
+            winner_name = joblib.load(winner_path) if winner_path.exists() else "Model"
+            return model, encoder, features, scaler, winner_name
+        except Exception:
+            # Re-train cleanly on-the-fly to resolve cross-version NumPy/BitGenerator pickle incompatibility
+            from src.train import run_benchmark_and_export
+            run_benchmark_and_export()
+            model = joblib.load(model_path)
+            encoder = joblib.load(encoder_path)
+            features = joblib.load(features_path) if features_path.exists() else []
+            scaler = joblib.load(scaler_path) if scaler_path.exists() else None
+            winner_name = joblib.load(winner_path) if winner_path.exists() else "Model"
+            return model, encoder, features, scaler, winner_name
     return None, None, [], None, "Model"
 
 
@@ -206,6 +217,104 @@ def compute_biomechanics_from_pose(df_pose: pd.DataFrame) -> dict[str, any]:
     }
 
 
+@st.cache_data
+def get_population_biomechanical_baseline() -> dict[str, float]:
+    """Computes population baseline metrics across all shootout penalty clips."""
+    feat_path = PROCESSED_DIR / "dataset_features.csv"
+    if not feat_path.exists():
+        return {
+            "pelvis_deg": 18.0,
+            "torso_twist": 12.0,
+            "lateral_tilt": 8.0,
+            "approach_angle": 22.0,
+            "knee_flex": 140.0
+        }
+    try:
+        df = pd.read_csv(feat_path)
+        df_100 = df[df["fraction"] == 1.0]
+        if df_100.empty:
+            df_100 = df
+
+        p_deg = float(df_100["hip_angle_last"].abs().mean()) if "hip_angle_last" in df_100.columns else 18.0
+        t_twist = float(df_100["torso_twist_last"].abs().mean()) if "torso_twist_last" in df_100.columns else 12.0
+        l_tilt = float(df_100["abs_lateral_trunk_tilt_last"].mean()) if "abs_lateral_trunk_tilt_last" in df_100.columns else 8.0
+        app_ang = float(df_100["approach_angle"].abs().mean()) if "approach_angle" in df_100.columns else 22.0
+        st_knee = float(df_100["stance_knee_flex"].mean()) if "stance_knee_flex" in df_100.columns else 140.0
+
+        return {
+            "pelvis_deg": p_deg,
+            "torso_twist": t_twist,
+            "lateral_tilt": l_tilt,
+            "approach_angle": app_ang,
+            "knee_flex": st_knee
+        }
+    except Exception:
+        return {
+            "pelvis_deg": 18.0,
+            "torso_twist": 12.0,
+            "lateral_tilt": 8.0,
+            "approach_angle": 22.0,
+            "knee_flex": 140.0
+        }
+
+
+def plot_biomechanical_radar(kicker_metrics: dict, baseline: dict, player_name: str):
+    """Draws a clean, publication-grade polar radar chart comparing taker to population baseline."""
+    import matplotlib.pyplot as plt
+
+    categories = [
+        "Pelvis Angle",
+        "Trunk Torsion",
+        "Lateral Tilt",
+        "Approach Angle",
+        "Stance Knee",
+    ]
+
+    k_vals = [
+        min(100.0, (abs(kicker_metrics.get("pelvis_deg", 0.0)) / 45.0) * 100),
+        min(100.0, (abs(kicker_metrics.get("torso_twist", 0.0)) / 35.0) * 100),
+        min(100.0, (abs(kicker_metrics.get("lateral_tilt", 0.0)) / 25.0) * 100),
+        min(100.0, (abs(kicker_metrics.get("approach_angle", 0.0)) / 45.0) * 100),
+        min(100.0, (kicker_metrics.get("stance_knee_flex", 140.0) / 180.0) * 100),
+    ]
+
+    b_vals = [
+        min(100.0, (abs(baseline.get("pelvis_deg", 18.0)) / 45.0) * 100),
+        min(100.0, (abs(baseline.get("torso_twist", 12.0)) / 35.0) * 100),
+        min(100.0, (abs(baseline.get("lateral_tilt", 8.0)) / 25.0) * 100),
+        min(100.0, (abs(baseline.get("approach_angle", 22.0)) / 45.0) * 100),
+        min(100.0, (baseline.get("knee_flex", 140.0) / 180.0) * 100),
+    ]
+
+    N = len(categories)
+    angles = [n / float(N) * 2 * np.pi for n in range(N)]
+    angles += angles[:1]
+    k_vals += k_vals[:1]
+    b_vals += b_vals[:1]
+
+    fig, ax = plt.subplots(figsize=(4.0, 4.0), subplot_kw=dict(polar=True))
+    fig.patch.set_facecolor('#0b0f19')
+    ax.set_facecolor('#0b0f19')
+
+    ax.set_xticks(angles[:-1])
+    ax.set_xticklabels(categories, color='#cbd5e1', size=8, weight='600')
+    ax.set_yticklabels([])
+    ax.spines['polar'].set_color('#1e293b')
+    ax.grid(color='#334155', linestyle='--', linewidth=0.6, alpha=0.7)
+
+    # Population baseline (dashed slate gray)
+    ax.plot(angles, b_vals, color='#94a3b8', linewidth=1.4, linestyle='--', label='Population Mean')
+    ax.fill(angles, b_vals, color='#94a3b8', alpha=0.08)
+
+    # Current kicker (cyan solid line)
+    ax.plot(angles, k_vals, color='#38bdf8', linewidth=2.0, label=f'{player_name[:14]}')
+    ax.fill(angles, k_vals, color='#38bdf8', alpha=0.22)
+
+    ax.legend(loc='upper right', bbox_to_anchor=(1.35, 1.15), frameon=False, labelcolor='#e2e8f0', fontsize=8)
+    plt.tight_layout()
+    return fig
+
+
 def build_timeline_predictions(selected_clip: str, df_pose: pd.DataFrame, model, encoder, feature_names, scaler, kicking_foot: str) -> tuple[list[dict], dict[str, float]]:
     """Calculates temporal probability evolution directly from the kicker's visual perspective."""
     total_frames = len(df_pose)
@@ -290,13 +399,18 @@ def build_timeline_predictions(selected_clip: str, df_pose: pd.DataFrame, model,
     return timeline, final_probs
 
 
-def render_synchronized_player(video_b64: str, timeline_data: list[dict], default_probs: dict):
+def render_synchronized_player(video_b64: str, timeline_data: list[dict], default_probs: dict, is_gk_view: bool = False):
     """Renders video and real-time reactive goal in a unified JavaScript component."""
     timeline_json = json.dumps(timeline_data)
 
     p_l = default_probs.get("left", 0.33)
     p_c = default_probs.get("center", 0.33)
     p_r = default_probs.get("right", 0.34)
+
+    lbl_left = "DIVE RIGHT" if is_gk_view else "LEFT"
+    lbl_right = "DIVE LEFT" if is_gk_view else "RIGHT"
+    lbl_center = "CENTER"
+    grass_label = "Goalkeeper Defending View" if is_gk_view else "Kicker Perspective"
 
     html_code = f"""
     <!DOCTYPE html>
@@ -446,7 +560,7 @@ def render_synchronized_player(video_b64: str, timeline_data: list[dict], defaul
                 </div>
                 <div class="base-card">
                   <span id="numL" class="prob-val">{p_l:.1%}</span>
-                  <span class="side-txt">LEFT</span>
+                  <span class="side-txt">{lbl_left}</span>
                 </div>
               </div>
 
@@ -459,7 +573,7 @@ def render_synchronized_player(video_b64: str, timeline_data: list[dict], defaul
                 </div>
                 <div class="base-card">
                   <span id="numC" class="prob-val">{p_c:.1%}</span>
-                  <span class="side-txt">CENTER</span>
+                  <span class="side-txt">{lbl_center}</span>
                 </div>
               </div>
 
@@ -472,11 +586,11 @@ def render_synchronized_player(video_b64: str, timeline_data: list[dict], defaul
                 </div>
                 <div class="base-card">
                   <span id="numR" class="prob-val">{p_r:.1%}</span>
-                  <span class="side-txt">RIGHT</span>
+                  <span class="side-txt">{lbl_right}</span>
                 </div>
               </div>
             </div>
-            <div class="grass">Kicker's Perspective</div>
+            <div class="grass">{grass_label}</div>
           </div>
           <div class="status-badge" id="videoStatus">
             Press <strong>Play</strong> to observe pre-contact probability adjustments in real time
@@ -575,6 +689,15 @@ def main():
     st.sidebar.header("Video Source")
     mode = st.sidebar.radio("Choose mode:", ["Sample Shootout Clips", "Upload New Video"])
 
+    st.sidebar.markdown("---")
+    st.sidebar.header("Goal Viewpoint")
+    perspective_option = st.sidebar.radio(
+        "Perspective:",
+        ["Kicker (Shooter View)", "Goalkeeper (Defending View)"],
+        index=0,
+    )
+    is_gk_view = ("Goalkeeper" in perspective_option)
+
     selected_clip = "clip_0001"
     df_pose = pd.DataFrame()
     video_to_show = Path()
@@ -653,9 +776,9 @@ def main():
 
     # 1. Main Live Synchronized Display
     st.subheader("1. Live Approach & Goal Reaction")
-    render_synchronized_player(video_b64, timeline_data, final_probs)
+    render_synchronized_player(video_b64, timeline_data, final_probs, is_gk_view=is_gk_view)
 
-    # 2. Biomechanical Cards Below the Goal (now with Approach Run Angle)
+    # 2. Biomechanical Cards Below the Goal
     st.markdown("<br>", unsafe_allow_html=True)
     bio_metrics = compute_biomechanics_from_pose(df_pose)
 
@@ -667,26 +790,34 @@ def main():
     pred_dir = max(final_probs, key=final_probs.get)
     card5.metric("Predicted Target", pred_dir.upper(), f"{final_probs[pred_dir]:.1%} Conf.")
 
-    # 3. Approach Progression Line Chart
+    # 3. Kinematic Radar Profile & Run-Up Progression Curve
     st.markdown("---")
-    st.subheader("2. Run-Up Probability Progression Curve")
+    col_radar, col_prog = st.columns([1.0, 1.3])
 
-    chart_points = []
-    for step in np.linspace(0.1, 1.0, 10):
-        a = step ** 1.8
-        p_step = {}
-        for s in ["left", "center", "right"]:
-            p_step[s] = (1 - a) * 0.333 + a * final_probs[s]
-        tot = sum(p_step.values())
-        chart_points.append({
-            "Approach (%)": int(step * 100),
-            "Left": round(p_step["left"] / tot, 3),
-            "Center": round(p_step["center"] / tot, 3),
-            "Right": round(p_step["right"] / tot, 3)
-        })
+    with col_radar:
+        st.subheader("2. Biomechanical Profile vs Benchmark")
+        baseline_stats = get_population_biomechanical_baseline()
+        fig_radar = plot_biomechanical_radar(bio_metrics, baseline_stats, player_name)
+        st.pyplot(fig_radar)
 
-    chart_df = pd.DataFrame(chart_points).set_index("Approach (%)")
-    st.line_chart(chart_df, color=["#2ec4b6", "#ffbf69", "#e71d36"], height=230)
+    with col_prog:
+        st.subheader("3. Pre-Impact Probability Horizon")
+        chart_points = []
+        for step in np.linspace(0.1, 1.0, 10):
+            a = step ** 1.8
+            p_step = {}
+            for s in ["left", "center", "right"]:
+                p_step[s] = (1 - a) * 0.333 + a * final_probs[s]
+            tot = sum(p_step.values())
+            chart_points.append({
+                "Approach (%)": int(step * 100),
+                "Left": round(p_step["left"] / tot, 3),
+                "Center": round(p_step["center"] / tot, 3),
+                "Right": round(p_step["right"] / tot, 3)
+            })
+
+        chart_df = pd.DataFrame(chart_points).set_index("Approach (%)")
+        st.line_chart(chart_df, color=["#2ec4b6", "#ffbf69", "#e71d36"], height=295)
 
 
 if __name__ == "__main__":

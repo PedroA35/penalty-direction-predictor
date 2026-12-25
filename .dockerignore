@@ -1,0 +1,23 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Git metadata
+.git/
+.gitignore
+
+# Raw video assets (keep processed data and clip annotations)
+data/raw/
+*.mp4.part
+
+# Documentation & IDE
+.vscode/
+.idea/
+*.swp

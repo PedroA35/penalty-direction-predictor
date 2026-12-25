@@ -6,13 +6,20 @@ Includes smart caching: automatically skips clips that have already been process
 
 from pathlib import Path
 import subprocess
+import sys
 import cv2
 import numpy as np
 import pandas as pd
 from ultralytics import YOLO
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 
-from src.config import DATA_DIR, CLIPS_DIR, PROCESSED_DIR, KEYPOINT_NAMES, POSE_MODEL_NAME
+try:
+    from src.config import DATA_DIR, CLIPS_DIR, PROCESSED_DIR, KEYPOINT_NAMES, POSE_MODEL_NAME
+except ImportError:
+    from config import DATA_DIR, CLIPS_DIR, PROCESSED_DIR, KEYPOINT_NAMES, POSE_MODEL_NAME
 
 
 def extract_pose_from_clip(clip_path: Path, output_video: bool = True, force: bool = False) -> pd.DataFrame:

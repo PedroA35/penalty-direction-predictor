@@ -1,25 +1,46 @@
-# Ambientes virtuais
+# Ambientes virtuais e pacotes Python
 .venv/
 venv/
 env/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.bak
+*_prev.py
+*_backup.py
 
-# Dados e ficheiros multimédia (NUNCA enviar vídeos para o GitHub)
+# Testes e cobertura
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Dados multimédia pesados (APENAS LOCAL NO PC - NUNCA NO GITHUB)
 data/raw/
 data/clips/
+data/processed/*_pose.csv
 data/processed/*.parquet
-data/processed/*.csv
-!data/labels.csv
+data/processed/*.mp4
+data/processed/*.part
 
-# Modelos treinados e checkpoints
+# Metadados e dataset tabular essencial (PERMITIDOS NO GITHUB)
+!data/labels.csv
+!data/processed/dataset_features.csv
+
+# Pesos de redes neuronais e imagens de contentores (Pesados - apenas local)
+*.pt
+*.onnx
+*.sif
+*.tar.gz
+
+# Modelos locais gerados (podem ser regenerados via 'make train')
 models/*.pkl
 models/*.joblib
-models/*.pt
-models/*.onnx
+!models/winner_name.joblib
 
 # Ficheiros de sistema e IDEs
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+*.log
+graphify-out/

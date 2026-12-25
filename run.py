@@ -25,6 +25,10 @@ COMMANDS = {
     "train": ("Train models and evaluate cross-validation benchmark", [sys.executable, "src/train.py"]),
     "test": ("Run automated pytest unit test suite", [sys.executable, "-m", "pytest"]),
     "app": ("Launch interactive Streamlit web dashboard", ["streamlit", "run", "app/app.py"]),
+    "docker-build": ("Build self-contained Docker container image", ["docker", "build", "-t", "penalty-predictor", "."]),
+    "docker-run": ("Run application inside Docker container on port 8501", ["docker", "run", "-p", "8501:8501", "penalty-predictor"]),
+    "apptainer-build": ("Build self-contained Apptainer/Singularity HPC image", ["apptainer", "build", "penalty.sif", "Apptainer.def"]),
+    "apptainer-run": ("Run application inside Apptainer SIF container", ["apptainer", "run", "--net", "--network-args", "portmap=8501:8501/tcp", "penalty.sif"]),
 }
 
 

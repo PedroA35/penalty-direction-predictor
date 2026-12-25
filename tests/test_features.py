@@ -4,18 +4,34 @@ Tests geometric angle calculations, joint bounds, missing frame interpolation,
 and end-to-end clip summary feature extraction.
 """
 
+from pathlib import Path
+import sys
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.config import KEYPOINT_NAMES
-from src.features import (
-    calculate_angle_2d,
-    calculate_joint_angle,
-    extract_frame_features,
-    generate_clip_summary_features,
-    smooth_trajectories,
-)
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+try:
+    from src.config import KEYPOINT_NAMES
+    from src.features import (
+        calculate_angle_2d,
+        calculate_joint_angle,
+        extract_frame_features,
+        generate_clip_summary_features,
+        smooth_trajectories,
+    )
+except ImportError:
+    from config import KEYPOINT_NAMES
+    from features import (
+        calculate_angle_2d,
+        calculate_joint_angle,
+        extract_frame_features,
+        generate_clip_summary_features,
+        smooth_trajectories,
+    )
 
 
 def test_calculate_angle_2d_canonical_directions():

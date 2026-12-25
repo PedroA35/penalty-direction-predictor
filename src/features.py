@@ -6,11 +6,18 @@ Biomechanical Feature Engineering Module with:
 """
 
 from pathlib import Path
+import sys
 import numpy as np
 import pandas as pd
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 
-from src.config import DATA_DIR, PROCESSED_DIR, LABELS_PATH, MIN_KEYPOINT_CONFIDENCE, SMOOTHING_WINDOW_LENGTH
+try:
+    from src.config import DATA_DIR, PROCESSED_DIR, LABELS_PATH, MIN_KEYPOINT_CONFIDENCE, SMOOTHING_WINDOW_LENGTH
+except ImportError:
+    from config import DATA_DIR, PROCESSED_DIR, LABELS_PATH, MIN_KEYPOINT_CONFIDENCE, SMOOTHING_WINDOW_LENGTH
 
 
 def calculate_angle_2d(p1: tuple[float, float], p2: tuple[float, float]) -> float:

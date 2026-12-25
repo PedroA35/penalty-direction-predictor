@@ -1,0 +1,74 @@
+Bootstrap: docker
+From: python:3.11-slim
+
+%labels
+    Author PedroA35
+    Project Penalty Kick Direction Predictor
+    Version 1.0.0
+    Environment Apptainer/Singularity HPC Container
+
+%environment
+    export LC_ALL=C.UTF-8
+    export LANG=C.UTF-8
+    export PYTHONUNBUFFERED=1
+    export PYTHONDONTWRITEBYTECODE=1
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        libgl1 \
+        libglib2.0-0 \
+        build-essential \
+        && rm -rf /var/lib/apt/lists/*
+
+    pip install --no-cache-dir --upgrade pip
+    pip install --no-cache-dir \
+        yt-dlp>=2024.1.0 \
+        opencv-python>=4.8.0,<5.0.0 \
+        ultralytics>=8.1.0 \
+        tqdm>=4.66.0 \
+        numpy>=1.26.0,<2.0.0 \
+        pandas>=2.2.0 \
+        scikit-learn>=1.4.0 \
+        scipy>=1.12.0 \
+        matplotlib>=3.8.0 \
+        seaborn>=0.13.0 \
+        streamlit>=1.32.0 \
+        pytest>=8.0.0
+
+%files
+    src /app/src
+    models /app/models
+    data /app/data
+    app /app/app
+    requirements.txt /app/requirements.txt
+    Makefile /app/Makefile
+    run.py /app/run.py
+
+%runscript
+    cd /app
+    exec streamlit run app/app.py --server.port=8501 --server.address=0.0.0.0 "$@"
+
+%apprun train
+    cd /app
+    exec python src/train.py "$@"
+
+%apprun test
+    cd /app
+    exec pytest "$@"
+
+%help
+    Penalty Kick Direction Predictor - Apptainer (Singularity) HPC Container
+    
+    Commands:
+      # Build image from definition file:
+      apptainer build penalty.sif Apptainer.def
+      
+      # Launch interactive Streamlit web dashboard:
+      apptainer run --net --network-args "portmap=8501:8501/tcp" penalty.sif
+      
+      # Run cross-validation benchmark and training:
+      apptainer run --app train penalty.sif
+      
+      # Run unit test suite:
+      apptainer run --app test penalty.sif
